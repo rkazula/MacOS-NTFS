@@ -105,7 +105,9 @@ struct Fixture {
     @Test func deviceGoneMidOperation() throws {
         let image = try TestImage.make(sizeMB: 512)
         let dev = try TestImage.attachRaw(image)
-        defer { TestImage.detach(dev) }
+        var detached = false
+        // Detach at most once: afterwards the number may belong to someone else's disk.
+        defer { if !detached { TestImage.detach(dev) } }
         let f = try Fixture(device: "/dev/\(dev)"); defer { f.server.stop() }
         let url = try TestImage.tempDir().appendingPathComponent("big.bin")
         FileManager.default.createFile(atPath: url.path, contents: nil)
@@ -114,7 +116,6 @@ struct Fixture {
         try h.close()
         let fd = open(url.path, O_RDONLY)
         defer { close(fd) }
-        var detached = false
         let started = Date()
         let r = try f.client.call(.upload, device: "img1", path: "/big.bin", fd: fd, onProgress: { _ in
             if !detached { detached = true; TestImage.yank(dev) }
@@ -123,8 +124,11 @@ struct Fixture {
         #expect(r.ok == false)
         #expect(r.error == .deviceGone || r.error == .io)
         #expect(Date().timeIntervalSince(started) < 10)
+        // The device number may be handed to an unrelated disk straight away, so the
+        // test must not touch it again; the helper itself has to stay responsive.
+        f.policy.set("img1", nil)
         try #expect(f.client.call(.hello).ok == true)
-        try #expect(f.client.call(.list, device: "img1", path: "/").ok == false)
+        try #expect(f.client.call(.list, device: "img1", path: "/").error == .notAllowed)
     }
 
     @Test func rejectsOtherUID() throws {
