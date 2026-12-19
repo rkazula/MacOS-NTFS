@@ -20,10 +20,14 @@ public enum TestImage {
         let out = Pipe(), err = Pipe()
         p.standardOutput = out
         p.standardError = err
+        // waitUntilExit spins the run loop, which would let other main-thread work run
+        // in the middle of this call; wait on a semaphore instead.
+        let exited = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in exited.signal() }
         try p.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         let errData = err.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0 else {
             throw ToolError(description: "\(tool) \(args.joined(separator: " ")) failed: "
                 + String(decoding: errData, as: UTF8.self) + String(decoding: data, as: UTF8.self))

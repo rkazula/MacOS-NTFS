@@ -23,6 +23,8 @@ let package = Package(
         .target(name: "HelperProtocol"),
         .target(name: "HelperDaemon", dependencies: ["NTFSCore", "HelperProtocol"]),
         .executableTarget(name: "ntfshelperd", dependencies: ["HelperDaemon"]),
+        .target(name: "AppCore", dependencies: ["HelperProtocol"]),
+        .testTarget(name: "AppCoreTests", dependencies: ["AppCore", "HelperDaemon", "TestSupport"]),
         .target(name: "TestSupport", dependencies: ["HelperProtocol"], path: "Tests/Support"),
         .testTarget(name: "HelperDaemonTests", dependencies: ["HelperDaemon", "TestSupport"]),
         .testTarget(name: "HelperProtocolTests", dependencies: ["HelperProtocol", "TestSupport"]),
