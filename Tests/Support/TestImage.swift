@@ -65,6 +65,13 @@ public enum TestImage {
         _ = try? run("/usr/bin/hdiutil", ["detach", "/dev/\(device)", "-force"])
     }
 
+    /// Simulates pulling the media out while it is in use: every open handle to the
+    /// device starts failing, then the device disappears.
+    public static func yank(_ device: String) {
+        revoke("/dev/\(device)")
+        detach(device)
+    }
+
     /// Mounts the image read-only with macOS's built-in NTFS driver and hands over the mount point.
     public static func macOSRead(_ image: URL, _ body: (URL) throws -> Void) throws {
         let mountRoot = try tempDir()
