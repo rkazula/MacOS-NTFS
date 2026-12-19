@@ -19,9 +19,10 @@ let package = Package(
                 .linkedFramework("CoreFoundation"),
             ]
         ),
+        .target(name: "NTFSCore", dependencies: ["CNTFSShim"]),
         .target(name: "HelperProtocol"),
         .target(name: "TestSupport", path: "Tests/Support"),
-        .testTarget(name: "NTFSCoreTests", dependencies: ["CNTFSShim", "TestSupport"]),
+        .testTarget(name: "NTFSCoreTests", dependencies: ["CNTFSShim", "NTFSCore", "TestSupport"]),
     ],
     swiftLanguageModes: [.v5]
 )
