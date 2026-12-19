@@ -1,11 +1,27 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+let root = Context.packageDirectory
+let engine = "\(root)/build/engine"   // produced by scripts/build-engine.sh
+
 let package = Package(
     name: "NTFSManager",
     platforms: [.macOS(.v14)],
     targets: [
+        .target(
+            name: "CNTFSShim",
+            cSettings: [
+                .define("HAVE_CONFIG_H"),
+                .unsafeFlags(["-I\(engine)/include/ntfs-3g", "-Wno-unused-function"]),
+            ],
+            linkerSettings: [
+                .unsafeFlags(["\(engine)/lib/libntfs-3g.a"]),
+                .linkedFramework("CoreFoundation"),
+            ]
+        ),
         .target(name: "HelperProtocol"),
-        .testTarget(name: "HelperProtocolTests", dependencies: ["HelperProtocol"]),
-    ]
+        .target(name: "TestSupport", path: "Tests/Support"),
+        .testTarget(name: "NTFSCoreTests", dependencies: ["CNTFSShim", "TestSupport"]),
+    ],
+    swiftLanguageModes: [.v5]
 )
