@@ -22,6 +22,7 @@ let package = Package(
         .target(name: "NTFSCore", dependencies: ["CNTFSShim"]),
         .target(name: "HelperProtocol"),
         .target(name: "TestSupport", path: "Tests/Support"),
+        .testTarget(name: "HelperProtocolTests", dependencies: ["HelperProtocol", "TestSupport"]),
         .testTarget(name: "NTFSCoreTests", dependencies: ["CNTFSShim", "NTFSCore", "TestSupport"]),
     ],
     swiftLanguageModes: [.v5]
