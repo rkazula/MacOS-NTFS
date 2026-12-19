@@ -24,6 +24,9 @@ let package = Package(
         .target(name: "HelperDaemon", dependencies: ["NTFSCore", "HelperProtocol"]),
         .executableTarget(name: "ntfshelperd", dependencies: ["HelperDaemon"]),
         .target(name: "AppCore", dependencies: ["HelperProtocol"]),
+        // Development only, never bundled: serves disk images as the current user.
+        .executableTarget(name: "ntfsm-devhelper", dependencies: ["HelperDaemon"]),
+        .executableTarget(name: "NTFSManager", dependencies: ["AppCore", "HelperProtocol"]),
         .testTarget(name: "AppCoreTests", dependencies: ["AppCore", "HelperDaemon", "TestSupport"]),
         .target(name: "TestSupport", dependencies: ["HelperProtocol"], path: "Tests/Support"),
         .testTarget(name: "HelperDaemonTests", dependencies: ["HelperDaemon", "TestSupport"]),

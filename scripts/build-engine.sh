@@ -8,6 +8,9 @@ mkdir -p "$PREFIX"
 cd "$SRC"
 # The autotools install step breaks on spaces in paths, so configure with a
 # neutral prefix and copy the build products out by hand.
+# Match the deployment target of the Swift package so the linker does not complain.
+export CFLAGS="-g -O2 -mmacosx-version-min=14.0"
+[ -f Makefile ] && make clean > /dev/null 2>&1 || true
 ./configure --disable-ntfs-3g --enable-static --disable-shared --disable-ldconfig \
   --disable-mount-helper --without-hd --prefix=/usr/local > "$PREFIX/configure.log" 2>&1
 make -j"$(sysctl -n hw.ncpu)" > "$PREFIX/make.log" 2>&1

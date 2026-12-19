@@ -112,10 +112,7 @@ public final class HelperClient: @unchecked Sendable {
     private func request(_ template: Request, passing fd: Int32? = nil,
                          progress: (@Sendable (UInt64) -> Void)? = nil) async throws -> Response {
         var req = template
-        lock.lock()
-        req.id = nextId
-        nextId += 1
-        lock.unlock()
+        req.id = allocateId()
         let id = req.id
         let response: Response = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Response, Error>) in
@@ -147,6 +144,12 @@ public final class HelperClient: @unchecked Sendable {
         }
         if response.ok == true { return response }
         throw HelperError.code(response.error ?? .io)
+    }
+
+    private func allocateId() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        nextId += 1
+        return nextId - 1
     }
 
     private func connected() throws -> Channel {

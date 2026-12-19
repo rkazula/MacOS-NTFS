@@ -63,6 +63,8 @@ public func devices(from descriptions: [[String: Any]]) -> [Device] {
 @MainActor @Observable
 public final class DeviceMonitor {
     public private(set) var devices: [Device] = []
+    /// Devices added by hand (development: disk images served by the dev helper).
+    @ObservationIgnored public var extraDevices: [Device] = [] { didSet { publish() } }
     @ObservationIgnored private var session: DASession?
     @ObservationIgnored private var known: [String: [String: Any]] = [:]
 
@@ -87,7 +89,11 @@ public final class DeviceMonitor {
                 known[name] = desc
             }
         }
-        devices = AppCore.devices(from: Array(known.values))
+        publish()
+    }
+
+    private func publish() {
+        devices = AppCore.devices(from: Array(known.values)) + extraDevices
     }
 
     private nonisolated static func changed(_ disk: DADisk, _ ctx: UnsafeMutableRawPointer?, gone: Bool) {
@@ -96,7 +102,7 @@ public final class DeviceMonitor {
         let monitor = Unmanaged<DeviceMonitor>.fromOpaque(ctx).takeUnretainedValue()
         MainActor.assumeIsolated {
             monitor.known[bsd] = gone ? nil : desc
-            monitor.devices = AppCore.devices(from: Array(monitor.known.values))
+            monitor.publish()
         }
     }
 }
