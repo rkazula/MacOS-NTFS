@@ -35,6 +35,8 @@ int nm_create(nm_volume *v, const char *path, nm_file **out); /* NM_EEXIST if pr
 int nm_open_file(nm_volume *v, const char *path, nm_file **out);
 int64_t nm_write(nm_file *f, const void *buf, size_t len, uint64_t off); /* <0: -NM_E* */
 int64_t nm_read(nm_file *f, void *buf, size_t len, uint64_t off);        /* <0: -NM_E* */
+void nm_set_mtime(nm_file *f, int64_t mtime_unix); /* used at close instead of "now" */
 int nm_close_file(nm_file *f); /* stamps the modification time */
+int nm_sync(nm_volume *v); /* forces everything written so far onto the device */
 
 #endif

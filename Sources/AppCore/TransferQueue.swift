@@ -163,6 +163,8 @@ public final class TransferQueue {
             try await client.download(device, source, to: local) { [weak self] bytes in
                 Task { @MainActor in self?.advance(name: entry.name, to: bytes) }
             }
+            try? FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: entry.modified)], ofItemAtPath: local.path)
         } catch {
             report(error, name: entry.name)
         }

@@ -93,7 +93,14 @@ public final class Server: @unchecked Sendable {
 
     // MARK: - Requests
 
-    private func handle(_ req: Request, fd: Int32?, on conn: Connection) {
+    private func handle(_ req: Request, fd passed: Int32?, on conn: Connection) {
+        // Only transfers use a descriptor; anything else sent along is closed right away
+        // so it cannot pile up in this process.
+        var fd = passed
+        if let extra = passed, req.op != .upload, req.op != .download {
+            close(extra)
+            fd = nil
+        }
         func reply(_ r: Response) { try? conn.channel.send(r) }
         func fail(_ code: ErrorCode, _ message: String? = nil) {
             if let fd { close(fd) }
@@ -123,8 +130,12 @@ public final class Server: @unchecked Sendable {
 
         if req.op == .format {
             guard let label = req.label, WindowsName.isValidLabel(label) else { return fail(.badRequest, "bad label") }
-            if let fd { close(fd) }
+            guard wholeDisk(of: device) == device else { return fail(.badRequest, "format needs a whole disk") }
             let whenIdle = { [self] in
+                // Checked again at the last moment: the name must still mean the same disk.
+                guard policy.resolve(device) == devicePath else {
+                    return reply(Response(id: req.id, ok: false, error: .notAllowed))
+                }
                 do {
                     let part = try Formatter(disks: disks, mkntfsPath: mkntfsPath)
                         .format(wholeDisk: device, devicePath: devicePath, label: label)
@@ -184,14 +195,15 @@ public final class Server: @unchecked Sendable {
             }
         case .mkdir:
             if WindowsName.problem(inPath: path) != nil { return fail(.invalidName) }
-            work = { v in try v.makeDirectory(path); return Response(id: req.id, ok: true) }
+            work = { v in try v.makeDirectory(path); try v.sync(); return Response(id: req.id, ok: true) }
         case .rename:
             guard let to = req.newPath, to.hasPrefix("/"), path != "/" else { return fail(.badRequest) }
             if WindowsName.problem(inPath: to) != nil { return fail(.invalidName) }
-            work = { v in try v.rename(path, to: to); return Response(id: req.id, ok: true) }
+            work = { v in try v.rename(path, to: to); try v.sync(); return Response(id: req.id, ok: true) }
         case .remove:
             guard path != "/" else { return fail(.badRequest, "cannot remove the root") }
             work = { v in
+                defer { try? v.sync() }
                 try v.remove(path, isCancelled: { conn.isCancelled(req.id) })
                 return Response(id: req.id, ok: true)
             }
@@ -205,11 +217,14 @@ public final class Server: @unchecked Sendable {
             }
             let upload = req.op == .upload
             let size = req.size ?? 0, replace = req.replace ?? false
+            let modified = req.modified.map { Date(timeIntervalSince1970: $0) }
             work = { v in
                 defer { close(fd) }
                 if upload {
-                    try v.write(to: path, from: fd, size: size, replace: replace,
+                    try v.write(to: path, from: fd, size: size, replace: replace, modified: modified,
                                 progress: throttle.report, isCancelled: { conn.isCancelled(req.id) })
+                    // "Done" must mean the data is on the device, not in a cache.
+                    try v.sync()
                 } else {
                     try v.read(path, to: fd, progress: throttle.report, isCancelled: { conn.isCancelled(req.id) })
                 }

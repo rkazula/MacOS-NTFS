@@ -127,4 +127,63 @@ private func list(_ v: OpaquePointer, _ path: String) -> (Int32, [Listed]) {
         var v: OpaquePointer?
         #expect(nm_open(try TestImage.blank(sizeMB: 8).path, 0, &v) == NM_EINVAL)
     }
+
+    /// Sticks written by other macOS drivers can hold decomposed names; they must stay usable.
+    @Test func decomposedNameStaysReachable() throws {
+        let v = try open(try TestImage.make())
+        let decomposed = "zażółć.txt".decomposedStringWithCanonicalMapping
+        #expect(writeFile(v, "/" + decomposed, Data("abc".utf8)) == NM_OK)
+        let listed = try #require(list(v, "/").1.first?.name)
+        #expect(Array(listed.utf16) == Array(decomposed.utf16))
+        var f: OpaquePointer?
+        #expect(nm_open_file(v, "/" + listed, &f) == NM_OK)
+        #expect(nm_close_file(f) == NM_OK)
+        #expect(nm_remove(v, "/" + listed) == NM_OK)
+        #expect(list(v, "/").1.isEmpty)
+        #expect(nm_close(v) == NM_OK)
+    }
+
+    @Test func systemFilesAreOffLimits() throws {
+        let image = try TestImage.make()
+        let v = try open(image)
+        var f: OpaquePointer?
+        #expect(nm_remove(v, "/$MFT") == NM_ENOENT)
+        #expect(nm_remove(v, "/$Bitmap") == NM_ENOENT)
+        #expect(nm_rename(v, "/$Boot", "/boot.bin") == NM_ENOENT)
+        #expect(nm_open_file(v, "/$MFT", &f) == NM_ENOENT)
+        #expect(nm_create(v, "/$Extend/x.txt", &f) == NM_ENOENT)
+        var st = nm_entry()
+        #expect(nm_stat(v, "/$MFT", &st) == NM_ENOENT)
+        #expect(nm_stat(v, "/", &st) == NM_OK)
+        #expect(writeFile(v, "/ok.txt", Data("x".utf8)) == NM_OK)
+        #expect(nm_close(v) == NM_OK)
+        try TestImage.macOSRead(image) { mount in
+            #expect(FileManager.default.fileExists(atPath: mount.appendingPathComponent("ok.txt").path))
+        }
+    }
+
+    @Test func renameIntoOwnSubtreeIsRefused() throws {
+        let v = try open(try TestImage.make())
+        #expect(nm_mkdir(v, "/a") == NM_OK)
+        #expect(nm_mkdir(v, "/a/b") == NM_OK)
+        #expect(nm_rename(v, "/a", "/a/b/c") == NM_EINVAL)
+        #expect(nm_rename(v, "/a", "/A/b/c") == NM_EINVAL)
+        #expect(nm_rename(v, "/a", "/a") == NM_EINVAL)
+        #expect(list(v, "/").1.map(\.name) == ["a"])
+        #expect(list(v, "/a").1.map(\.name) == ["b"])
+        #expect(nm_close(v) == NM_OK)
+    }
+
+    @Test func modificationTimeCanBeSet() throws {
+        let v = try open(try TestImage.make())
+        var f: OpaquePointer?
+        #expect(nm_create(v, "/old.txt", &f) == NM_OK)
+        nm_set_mtime(f, 1_000_000_000)
+        #expect(nm_close_file(f) == NM_OK)
+        var st = nm_entry()
+        #expect(nm_stat(v, "/old.txt", &st) == NM_OK)
+        #expect(st.mtime_unix == 1_000_000_000)
+        #expect(nm_sync(v) == NM_OK)
+        #expect(nm_close(v) == NM_OK)
+    }
 }

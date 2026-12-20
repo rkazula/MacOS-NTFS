@@ -77,6 +77,7 @@ public final class HelperClient: @unchecked Sendable {
         var req = Request(id: 0, op: .upload, device: device, path: path)
         req.size = UInt64(max(0, st.st_size))
         req.replace = replace
+        req.modified = Double(st.st_mtimespec.tv_sec)
         try await request(req, passing: fd, progress: progress)
     }
 

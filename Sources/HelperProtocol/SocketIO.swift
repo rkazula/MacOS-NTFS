@@ -140,7 +140,9 @@ public final class Channel: @unchecked Sendable {
                         if hdr.cmsg_level == SOL_SOCKET && hdr.cmsg_type == SCM_RIGHTS {
                             var p = offset + cmsgDataOffset
                             while p + MemoryLayout<Int32>.size <= offset + len {
-                                pendingFDs.append((cbuf.baseAddress! + p).loadUnaligned(as: Int32.self))
+                                let received = (cbuf.baseAddress! + p).loadUnaligned(as: Int32.self)
+                                // Descriptors nobody claims must not accumulate.
+                                if pendingFDs.count < 8 { pendingFDs.append(received) } else { Darwin.close(received) }
                                 p += MemoryLayout<Int32>.size
                             }
                         }

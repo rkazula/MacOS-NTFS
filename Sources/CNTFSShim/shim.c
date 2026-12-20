@@ -10,6 +10,7 @@
 #include "config.h"
 #include "types.h"
 #include "attrib.h"
+#include "device.h"
 #include "dir.h"
 #include "inode.h"
 #include "layout.h"
@@ -19,7 +20,7 @@
 #include "volume.h"
 
 struct nm_volume { ntfs_volume *vol; };
-struct nm_file { ntfs_inode *ni; ntfs_attr *na; };
+struct nm_file { ntfs_inode *ni; ntfs_attr *na; int modified; int has_mtime; int64_t mtime; };
 
 static int map_errno(int e)
 {
@@ -64,9 +65,17 @@ static int split_path(const char *path, char **parent, ntfschar **uname, int *un
 	return NM_OK;
 }
 
+/* Resolves a path, refusing NTFS's own metadata files ($MFT, $Bitmap, ...): removing
+ * or renaming one of those destroys the volume. The root directory is the exception. */
 static ntfs_inode *lookup(nm_volume *v, const char *path)
 {
-	return ntfs_pathname_to_inode(v->vol, NULL, path);
+	ntfs_inode *ni = ntfs_pathname_to_inode(v->vol, NULL, path);
+	if (ni && ni->mft_no < FILE_first_user && ni->mft_no != FILE_root) {
+		ntfs_inode_close(ni);
+		errno = ENOENT;
+		return NULL;
+	}
+	return ni;
 }
 
 static int is_dir(ntfs_inode *ni)
@@ -78,6 +87,9 @@ static int do_open(const char *device, int readonly, nm_volume **out)
 {
 	*out = NULL;
 	ntfs_log_set_handler(ntfs_log_handler_null);
+	/* Pass names through untouched. By default the library composes every name it is
+	 * given, which makes files stored with decomposed names impossible to look up. */
+	ntfs_macosx_normalize_filenames(0);
 	struct stat st;
 	if (stat(device, &st) != 0)
 		return NM_EDEVICE;
@@ -268,6 +280,25 @@ static int do_remove(nm_volume *v, const char *path)
 	return rc;
 }
 
+/* Is `dir` the directory with MFT number `target`, or somewhere below it? */
+static int is_inside(ntfs_inode *dir, u64 target)
+{
+	if (dir->mft_no == target)
+		return 1;
+	if (dir->mft_no == FILE_root)
+		return 0;
+	ntfs_inode *cur = ntfs_dir_parent_inode(dir);
+	while (cur) {
+		u64 no = cur->mft_no;
+		ntfs_inode *next = (no == target || no == FILE_root) ? NULL : ntfs_dir_parent_inode(cur);
+		ntfs_inode_close(cur);
+		if (no == target)
+			return 1;
+		cur = next;
+	}
+	return 0;
+}
+
 static int do_rename(nm_volume *v, const char *from, const char *to)
 {
 	char *to_parent;
@@ -282,10 +313,14 @@ static int do_rename(nm_volume *v, const char *from, const char *to)
 		rc = map_errno(errno);
 	} else if (!is_dir(dir)) {
 		rc = NM_ENOENT;
-	} else if (ntfs_inode_lookup_by_name(dir, to_name, to_len) != (u64)-1) {
-		rc = NM_EEXIST;
-	} else if (ntfs_link(ni, dir, to_name, (u8)to_len) != 0) {
-		rc = map_errno(errno);
+	} else if (ni->mft_no == FILE_root || is_inside(dir, ni->mft_no)) {
+		rc = NM_EINVAL; /* a folder moved into itself would be cut off from the tree */
+	} else {
+		u64 existing = ntfs_inode_lookup_by_name(dir, to_name, to_len);
+		if (existing != (u64)-1)
+			rc = MREF(existing) == ni->mft_no ? NM_EINVAL : NM_EEXIST;
+		else if (ntfs_link(ni, dir, to_name, (u8)to_len) != 0)
+			rc = map_errno(errno);
 	}
 	if (ni)
 		ntfs_inode_close(ni);
@@ -295,8 +330,12 @@ static int do_rename(nm_volume *v, const char *from, const char *to)
 	free(to_name);
 	if (rc != NM_OK)
 		return rc;
-	/* The new name exists; drop the old one. */
-	return do_remove(v, from);
+	/* The new name exists; drop the old one. If that fails, take the new name back
+	 * so the item is not left with two names. */
+	rc = do_remove(v, from);
+	if (rc != NM_OK)
+		do_remove(v, to);
+	return rc;
 }
 
 static int do_create(nm_volume *v, const char *path, nm_file **out)
@@ -317,6 +356,7 @@ static int do_create(nm_volume *v, const char *path, nm_file **out)
 	}
 	f->ni = ni;
 	f->na = na;
+	f->modified = 1;
 	*out = f;
 	return NM_OK;
 }
@@ -357,6 +397,7 @@ static int64_t do_write(nm_file *f, const void *buf, size_t len, uint64_t off)
 			return -(int64_t)map_errno(n == 0 ? ENOSPC : errno);
 		done += (size_t)n;
 	}
+	f->modified = 1;
 	return (int64_t)done;
 }
 
@@ -374,10 +415,30 @@ static int do_close_file(nm_file *f)
 	if (!f)
 		return NM_EINVAL;
 	ntfs_attr_close(f->na);
-	ntfs_inode_update_times(f->ni, NTFS_UPDATE_MCTIME);
+	if (f->modified) { /* a file that was only read keeps its dates */
+		ntfs_inode_update_times(f->ni, NTFS_UPDATE_MCTIME);
+		if (f->has_mtime) {
+			struct timespec ts = { .tv_sec = (time_t)f->mtime, .tv_nsec = 0 };
+			f->ni->last_data_change_time = timespec2ntfs(ts);
+			NInoFileNameSetDirty(f->ni);
+			NInoSetDirty(f->ni);
+		}
+	}
 	int rc = ntfs_inode_close(f->ni) ? map_errno(errno) : NM_OK;
 	free(f);
 	return rc;
+}
+
+static int do_set_mtime(nm_file *f, int64_t mtime_unix)
+{
+	f->has_mtime = 1;
+	f->mtime = mtime_unix;
+	return NM_OK;
+}
+
+static int do_sync(nm_volume *v)
+{
+	return ntfs_device_sync(v->vol->dev) ? map_errno(errno) : NM_OK;
 }
 
 /* libntfs-3g keeps process-wide state and is not thread-safe, so every entry
@@ -399,3 +460,5 @@ int nm_open_file(nm_volume *v, const char *p, nm_file **out) { LOCKED(int, do_op
 int64_t nm_write(nm_file *f, const void *b, size_t n, uint64_t o) { LOCKED(int64_t, do_write(f, b, n, o)); }
 int64_t nm_read(nm_file *f, void *b, size_t n, uint64_t o) { LOCKED(int64_t, do_read(f, b, n, o)); }
 int nm_close_file(nm_file *f) { LOCKED(int, do_close_file(f)); }
+void nm_set_mtime(nm_file *f, int64_t t) { pthread_mutex_lock(&big_lock); do_set_mtime(f, t); pthread_mutex_unlock(&big_lock); }
+int nm_sync(nm_volume *v) { LOCKED(int, do_sync(v)); }

@@ -3,7 +3,7 @@ import CNTFSShim
 extension Volume {
     /// Removes a file, or a folder with everything inside it.
     public func remove(_ path: String, isCancelled: () -> Bool = { false }) throws {
-        let path = Self.norm(path)
+        let path = try resolve(path)
         if isCancelled() { throw VolumeError.cancelled }
         if try stat(path).isDirectory {
             for child in try list(path) {

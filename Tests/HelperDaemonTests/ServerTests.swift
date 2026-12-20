@@ -208,6 +208,58 @@ struct Fixture {
         try #expect(f.client.call(.hello).ok == true)
     }
 
+    /// A descriptor sent with a request that does not use one must not pile up in the root daemon.
+    @Test func unusedDescriptorIsClosed() throws {
+        let f = try Fixture(); defer { f.server.stop() }
+        var ends: [Int32] = [0, 0]
+        try #require(pipe(&ends) == 0)
+        defer { close(ends[0]) }
+        try #expect(f.client.call(.list, device: "img1", path: "/", fd: ends[1]).ok == true)
+        try #expect(f.client.call(.hello, fd: ends[1]).ok == true)
+        close(ends[1])
+        // Once every copy of the write end is closed, the read end reports end-of-file.
+        var p = pollfd(fd: ends[0], events: Int16(POLLIN), revents: 0)
+        #expect(poll(&p, 1, 3000) == 1)
+        #expect(p.revents & Int16(POLLHUP) != 0)
+    }
+
+    /// A finished upload must already be on the device, not waiting for the idle close.
+    @Test func replyMeansDataIsOnDisk() throws {
+        let f = try Fixture(idle: 600); defer { f.server.stop() }
+        let data = TestImage.randomData(3 << 20)
+        try #expect(f.client.call(.mkdir, device: "img1", path: "/Dok").ok == true)
+        try #expect(f.client.upload(data, device: "img1", to: "/Dok/plik.bin").ok == true)
+        let copy = try TestImage.tempDir().appendingPathComponent("copy.img")
+        try FileManager.default.copyItem(at: f.image, to: copy)
+        try TestImage.macOSRead(copy) { mount in
+            try #expect(TestImage.sha256(of: mount.appendingPathComponent("Dok/plik.bin")) == TestImage.sha256(data))
+        }
+    }
+
+    @Test func renameIntoOwnSubtreeIsRejected() throws {
+        let f = try Fixture(); defer { f.server.stop() }
+        try #expect(f.client.call(.mkdir, device: "img1", path: "/a").ok == true)
+        try #expect(f.client.call(.rename, device: "img1", path: "/a") { $0.newPath = "/a/b" }.error == .badRequest)
+        try #expect(f.client.call(.remove, device: "img1", path: "/$MFT").error == .notFound)
+    }
+
+    @Test func formatNeedsAWholeDisk() throws {
+        let f = try Fixture(); defer { f.server.stop() }
+        f.policy.set("disk99s1", f.image.path)
+        let r = try f.client.call(.format, device: "disk99s1") { $0.label = "X" }
+        #expect(r.error == .badRequest)
+        #expect(r.message == "format needs a whole disk")
+    }
+
+    @Test func uploadCarriesModificationTime() throws {
+        let f = try Fixture(); defer { f.server.stop() }
+        let url = try TestImage.tempDir().appendingPathComponent("up.bin")
+        try Data("x".utf8).write(to: url)
+        let fd = open(url.path, O_RDONLY); defer { close(fd) }
+        try #expect(f.client.call(.upload, device: "img1", path: "/stare.txt", fd: fd) { $0.size = 1; $0.modified = 1_400_000_000 }.ok == true)
+        try #expect(f.client.call(.list, device: "img1", path: "/").entries?.first?.modified == 1_400_000_000)
+    }
+
     @Test func disconnectStopsRunningUpload() throws {
         let f = try Fixture(sizeMB: 512); defer { f.server.stop() }
         let url = try TestImage.tempDir().appendingPathComponent("big.bin")

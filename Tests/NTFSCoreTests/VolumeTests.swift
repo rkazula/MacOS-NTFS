@@ -1,3 +1,4 @@
+import CNTFSShim
 import Foundation
 import NTFSCore
 import Testing
@@ -164,6 +165,97 @@ private func upload(_ v: Volume, _ path: String, _ data: Data, replace: Bool = f
         let ro = try Volume(device: image.path, readOnly: true)
         try #expect(ro.list("/").map(\.name) == ["hiberfil.sys"])
         try ro.close()
+    }
+
+    @Test func existingDecomposedNamesWork() throws {
+        let image = try TestImage.make()
+        let decomposed = "zażółć.txt".decomposedStringWithCanonicalMapping
+        // Put decomposed names on the volume the way a foreign driver would.
+        var raw: OpaquePointer?
+        try #require(nm_open(image.path, 0, &raw) == NM_OK)
+        try #require(nm_mkdir(raw, "/dir") == NM_OK)
+        for path in ["/" + decomposed, "/dir/" + decomposed] {
+            var f: OpaquePointer?
+            try #require(nm_create(raw, path, &f) == NM_OK)
+            _ = Data("treść".utf8).withUnsafeBytes { nm_write(f, $0.baseAddress, $0.count, 0) }
+            try #require(nm_close_file(f) == NM_OK)
+        }
+        try #require(nm_close(raw) == NM_OK)
+
+        let v = try Volume(device: image.path)
+        let name = try #require(v.list("/").first { !$0.isDirectory }?.name)
+        let out = try TestImage.tempDir().appendingPathComponent("o.txt")
+        let fd = Darwin.open(out.path, O_WRONLY | O_CREAT, 0o600)
+        try v.read("/" + name, to: fd, progress: { _ in }, isCancelled: { false })
+        Darwin.close(fd)
+        try #expect(Data(contentsOf: out) == Data("treść".utf8))
+        // The composed spelling (what a Mac user would type) reaches the same file.
+        try #expect(v.stat("/" + name.precomposedStringWithCanonicalMapping).size == 7)
+        try v.rename("/" + name, to: "/nowa.txt")
+        try v.remove("/nowa.txt")
+        try v.remove("/dir")
+        try #expect(v.list("/").isEmpty)
+        try v.close()
+    }
+
+    @Test func replaceCancelledKeepsOriginal() throws {
+        let v = try Volume(device: try TestImage.make().path)
+        try upload(v, "/a.bin", Data("oryginał".utf8))
+        var calls = 0
+        #expect(throws: VolumeError.cancelled) {
+            try upload(v, "/a.bin", TestImage.randomData(4 << 20), replace: true, isCancelled: { calls += 1; return calls > 2 })
+        }
+        let entries = try v.list("/")
+        #expect(entries.map(\.name) == ["a.bin"])
+        #expect(entries.first?.size == UInt64(Data("oryginał".utf8).count))
+        try v.close()
+    }
+
+    @Test func replaceLeavesNoTemporaryFiles() throws {
+        let image = try TestImage.make()
+        let v = try Volume(device: image.path)
+        try upload(v, "/a.bin", Data("stare".utf8))
+        let fresh = TestImage.randomData(2 << 20)
+        try upload(v, "/a.bin", fresh, replace: true)
+        try #expect(v.list("/").map(\.name) == ["a.bin"])
+        try v.close()
+        try TestImage.macOSRead(image) { mount in
+            try #expect(TestImage.sha256(of: mount.appendingPathComponent("a.bin")) == TestImage.sha256(fresh))
+        }
+    }
+
+    @Test func replaceOverFolderIsRefused() throws {
+        let v = try Volume(device: try TestImage.make().path)
+        try v.makeDirectory("/Photos")
+        try upload(v, "/Photos/ważne.jpg", Data("zdjęcie".utf8))
+        #expect(throws: VolumeError.exists) { try upload(v, "/photos", Data("x".utf8), replace: true) }
+        try #expect(v.list("/Photos").map(\.name) == ["ważne.jpg"])
+        try v.close()
+    }
+
+    @Test func renameIntoOwnSubtreeIsRefused() throws {
+        let v = try Volume(device: try TestImage.make().path)
+        try v.makeDirectory("/a")
+        try v.makeDirectory("/a/b")
+        #expect(throws: VolumeError.invalid) { try v.rename("/a", to: "/a/b/c") }
+        try #expect(v.list("/a").map(\.name) == ["b"])
+        try v.close()
+    }
+
+    @Test func modificationTimeIsPreserved() throws {
+        let image = try TestImage.make()
+        let v = try Volume(device: image.path)
+        let when = Date(timeIntervalSince1970: 1_500_000_000)
+        let src = try sourceFD(Data("foto".utf8))
+        defer { Darwin.close(src.fd) }
+        try v.write(to: "/foto.jpg", from: src.fd, size: 4, replace: false, modified: when,
+                    progress: { _ in }, isCancelled: { false })
+        try #expect(v.list("/").first?.modified == when)
+        try v.close()
+        try TestImage.macOSRead(image) { mount in
+            let attrs = try FileManager.default.attributesOfItem(atPath: mount.appendingPathComponent("foto.jpg").path)
+            #expect(attrs[.modificationDate] as? Date == when)
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NTFSM_SLOW"] == "1"))

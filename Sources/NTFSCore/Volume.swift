@@ -55,10 +55,10 @@ public final class Volume {
     public func list(_ path: String) throws -> [Entry] {
         final class Box { var items: [Entry] = [] }
         let box = Box()
-        let rc = nm_list(try open(), Self.norm(path), { e, ctx in
+        let rc = nm_list(try open(), try resolve(path), { e, ctx in
             guard let e, let ctx else { return 0 }
             Unmanaged<Box>.fromOpaque(ctx).takeUnretainedValue().items.append(Entry(
-                name: Volume.norm(String(cString: e.pointee.name)), isDirectory: e.pointee.is_dir != 0,
+                name: String(cString: e.pointee.name), isDirectory: e.pointee.is_dir != 0,
                 size: e.pointee.size, modified: Date(timeIntervalSince1970: TimeInterval(e.pointee.mtime_unix))))
             return 0
         }, Unmanaged.passUnretained(box).toOpaque())
@@ -71,35 +71,44 @@ public final class Volume {
 
     public func stat(_ path: String) throws -> Entry {
         var e = nm_entry()
-        try check(nm_stat(try open(), Self.norm(path), &e))
+        try check(nm_stat(try open(), try resolve(path), &e))
         return Entry(name: (path as NSString).lastPathComponent, isDirectory: e.is_dir != 0, size: e.size,
                      modified: Date(timeIntervalSince1970: TimeInterval(e.mtime_unix)))
     }
 
     public func makeDirectory(_ path: String) throws {
-        try check(nm_mkdir(try open(), Self.norm(path)))
+        try check(nm_mkdir(try open(), try target(path)))
     }
 
     public func rename(_ from: String, to: String) throws {
-        try check(nm_rename(try open(), Self.norm(from), Self.norm(to)))
+        try check(nm_rename(try open(), try resolve(from), try target(to)))
     }
 
-    /// Writes `fd` (read from its current position to EOF) to a new file at `path`.
+    /// Forces everything written so far onto the device.
+    public func sync() throws {
+        try check(nm_sync(try open()))
+    }
+
+    /// Writes `fd` (read from its current position to EOF) to a file at `path`.
     /// `size` is the expected length, used to refuse up front when it cannot fit.
-    /// A failed or cancelled write leaves no partial file behind.
-    public func write(to path: String, from fd: Int32, size: UInt64, replace: Bool,
+    /// A failed or cancelled write leaves the volume as it was: when replacing, the new
+    /// data goes to a temporary file first and the old file is removed only once the
+    /// new one is complete. A folder is never replaced.
+    public func write(to path: String, from fd: Int32, size: UInt64, replace: Bool, modified: Date? = nil,
                       progress: (UInt64) -> Void, isCancelled: () -> Bool) throws {
         let h = try open()
-        let path = Self.norm(path)
+        let dest = try resolve(try target(path))
         var existing = nm_entry()
-        let present = nm_stat(h, path, &existing) == NM_OK
-        if present && !replace { throw VolumeError.exists }
-        let reclaimable = present && existing.is_dir == 0 ? existing.size : 0
-        if size > (try info().freeBytes) + reclaimable { throw VolumeError.noSpace }
-        if present { try remove(path) }
+        let present = nm_stat(h, dest, &existing) == NM_OK
+        if present && (!replace || existing.is_dir != 0) { throw VolumeError.exists }
+        if size > (try info().freeBytes) { throw VolumeError.noSpace }
+        let parent = (dest as NSString).deletingLastPathComponent
+        let writePath = present
+            ? (parent == "/" ? "" : parent) + "/.ntfsm-tmp-" + UUID().uuidString
+            : dest
 
         var file: OpaquePointer?
-        try check(nm_create(h, path, &file))
+        try check(nm_create(h, writePath, &file))
         var failure: VolumeError?
         var done: UInt64 = 0
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.bufferSize, alignment: 16)
@@ -118,10 +127,17 @@ public final class Volume {
             done += UInt64(n)
             progress(done)
         }
+        if let modified { nm_set_mtime(file, Int64(modified.timeIntervalSince1970.rounded(.down))) }
         let closeRC = nm_close_file(file)
         if failure == nil && closeRC != NM_OK { failure = VolumeError(code: closeRC) }
+        if failure == nil && present {
+            // The new file is complete; only now let go of the old one.
+            var rc = nm_remove(h, dest)
+            if rc == NM_OK { rc = nm_rename(h, writePath, dest) }
+            if rc != NM_OK { failure = VolumeError(code: rc) }
+        }
         if let failure {
-            _ = nm_remove(h, path)
+            _ = nm_remove(h, writePath)
             throw failure
         }
     }
@@ -129,7 +145,7 @@ public final class Volume {
     /// Copies the file at `path` into `fd`.
     public func read(_ path: String, to fd: Int32, progress: (UInt64) -> Void, isCancelled: () -> Bool) throws {
         var file: OpaquePointer?
-        try check(nm_open_file(try open(), Self.norm(path), &file))
+        try check(nm_open_file(try open(), try resolve(path), &file))
         defer { _ = nm_close_file(file) }
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.bufferSize, alignment: 16)
         defer { buffer.deallocate() }
@@ -164,6 +180,26 @@ public final class Volume {
         if rc != NM_OK { throw VolumeError(code: rc) }
     }
 
-    /// Windows stores names composed (NFC); macOS hands out decomposed ones.
-    static func norm(_ path: String) -> String { path.precomposedStringWithCanonicalMapping }
+    /// The spelling under which an existing item is stored. Windows writes names composed
+    /// (NFC) and NTFS does not equate the two Unicode forms, so a name is tried as given,
+    /// then composed, then decomposed. Returns `path` unchanged when nothing matches.
+    func resolve(_ path: String) throws -> String {
+        let h = try open()
+        var e = nm_entry()
+        var tried: [String] = []
+        for candidate in [path, path.precomposedStringWithCanonicalMapping, path.decomposedStringWithCanonicalMapping] {
+            if tried.contains(where: { Array($0.utf16) == Array(candidate.utf16) }) { continue }
+            tried.append(candidate)
+            if nm_stat(h, candidate, &e) == NM_OK { return candidate }
+        }
+        return path
+    }
+
+    /// Where a new item goes: the parent as stored on disk, the new name composed.
+    func target(_ path: String) throws -> String {
+        let parent = (path as NSString).deletingLastPathComponent
+        let leaf = (path as NSString).lastPathComponent.precomposedStringWithCanonicalMapping
+        let base = try resolve(parent.isEmpty ? "/" : parent)
+        return base == "/" ? "/" + leaf : base + "/" + leaf
+    }
 }

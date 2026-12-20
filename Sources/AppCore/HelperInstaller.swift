@@ -76,18 +76,18 @@ public enum HelperInstaller {
         try runAsAdministrator(uninstallScript())
     }
 
+    /// The AppleScript that runs `script` in /bin/sh. The script text travels inline:
+    /// it is never written to a file that another process could swap before root runs it.
+    public static func appleScript(running script: String, asAdministrator: Bool) -> String {
+        let escaped = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return "do shell script \"\(escaped)\"" + (asAdministrator ? " with administrator privileges" : "")
+    }
+
     /// Shows the system password prompt and runs the script as root.
     static func runAsAdministrator(_ script: String) throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ntfsm-install-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("install.sh")
-        try script.write(to: file, atomically: true, encoding: .utf8)
-        let apple = "do shell script \"/bin/sh \" & quoted form of \"\(file.path)\" with administrator privileges"
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", apple]
+        p.arguments = ["-e", appleScript(running: script, asAdministrator: true)]
         let err = Pipe()
         p.standardError = err
         p.standardOutput = Pipe()

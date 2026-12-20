@@ -19,6 +19,8 @@ public struct Request: Codable, Equatable, Sendable {
     public var size: UInt64?
     public var replace: Bool?
     public var label: String?
+    /// For `upload`: the source file's modification time (seconds since 1970).
+    public var modified: Double?
     /// For `cancel`: the id of the request to stop.
     public var targetId: Int?
 

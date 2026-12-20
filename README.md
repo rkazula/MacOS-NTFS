@@ -47,6 +47,8 @@ Odinstalowanie pomocnika: ikona w górnym pasku → „Odinstaluj pomocnika…�
 - Nazwy, których nie przyjmuje Windows (`\ / : * ? " < > |`, kropka lub spacja na końcu, CON, NUL,
   COM1… itd.), są odrzucane. Pliki `.DS_Store` i `._*` nie są wgrywane.
 - Zmiana samej wielkości liter w nazwie (`a.txt` → `A.txt`) nie jest obsługiwana.
+- „Zastąp” wymaga miejsca na stary i nowy plik jednocześnie (stary znika dopiero, gdy nowy jest cały). Folderu nie da się zastąpić plikiem.
+- Daty modyfikacji plików są zachowywane przy kopiowaniu w obie strony.
 - Usuwanie jest trwałe (bez kosza). Bez naprawy uszkodzonych woluminów, kompresji, szyfrowania i ACL.
 - Program jest podpisany ad-hoc i przeznaczony do użytku na tym Macu.
 

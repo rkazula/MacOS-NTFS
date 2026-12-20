@@ -350,6 +350,52 @@ private func write(_ text: String, _ url: URL) throws {
     }
 }
 
+@Suite struct InstallerPrivilegeTests {
+    /// The script must reach the shell exactly as written, without ever being stored in a file
+    /// another process could swap before root runs it.
+    @Test func scriptTravelsInlineAndIntact() throws {
+        let script = "printf '%s' \"a 'b' \\\\ $HOME\"\nprintf ' <%s>' 'c\"d'"
+        let apple = HelperInstaller.appleScript(running: script, asAdministrator: false)
+        #expect(!apple.contains("/tmp") && !apple.contains("install.sh"))
+        let out = try TestImage.run("/usr/bin/osascript", ["-e", apple])
+        #expect(out.trimmingCharacters(in: .newlines) == "a 'b' \\ \(NSHomeDirectory()) <c\"d>")
+        #expect(HelperInstaller.appleScript(running: "true", asAdministrator: true).hasSuffix("with administrator privileges"))
+    }
+}
+
+@Suite struct DateTests {
+    @Test @MainActor func modificationDatesSurviveBothWays() async throws {
+        let rig = try await Rig.make(); defer { rig.server.stop() }
+        let when = Date(timeIntervalSince1970: 1_450_000_000)
+        let src = try TestImage.tempDir().appendingPathComponent("foto.jpg")
+        try Data("foto".utf8).write(to: src)
+        try FileManager.default.setAttributes([.modificationDate: when], ofItemAtPath: src.path)
+        let queue = TransferQueue(client: rig.client)
+        await queue.upload([src], to: rig.device, folder: "/")
+        let entries = try await rig.client.list("img1", "/")
+        #expect(entries.first?.modified == when.timeIntervalSince1970)
+        let dest = try TestImage.tempDir()
+        await queue.download(entries, from: rig.device, folder: "/", to: dest)
+        let attrs = try FileManager.default.attributesOfItem(atPath: dest.appendingPathComponent("foto.jpg").path)
+        #expect(attrs[.modificationDate] as? Date == when)
+        #expect(queue.errors.isEmpty)
+    }
+
+    @Test @MainActor func replacingAFolderWithAFileIsReported() async throws {
+        let rig = try await Rig.make()
+        try await rig.client.makeDirectory("img1", "/Photos")
+        try await rig.client.makeDirectory("img1", "/Photos/Lato")
+        let src = try TestImage.tempDir().appendingPathComponent("photos")
+        try Data("x".utf8).write(to: src)
+        let queue = TransferQueue(client: rig.client)
+        queue.onConflict = { _ in .replace }
+        await queue.upload([src], to: rig.device, folder: "/")
+        #expect(queue.errors.count == 1)
+        let seen = try await rig.seenByMacOS()
+        #expect(Set(seen.keys) == ["Photos", "Photos/Lato"])
+    }
+}
+
 @Suite struct MessageTests {
     @Test func everyErrorHasAPolishMessage() {
         let codes: [ErrorCode] = [.notAllowed, .hibernated, .busy, .notFound, .exists, .invalidName, .noSpace,
