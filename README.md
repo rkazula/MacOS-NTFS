@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="160" alt="Ikona NTFS Manager"></p>
+
 # NTFS Manager
 
 Program dla macOS do pracy z nośnikami NTFS: formatuje pendrive'y i dyski zewnętrzne do NTFS,
@@ -16,6 +18,7 @@ scripts/make-app.sh        # pobiera i buduje ntfs-3g, buduje program → build/
 scripts/test.sh            # testy (na obrazach dysków, bez prawdziwego nośnika)
 NTFSM_SLOW=1 scripts/test.sh --filter largeFile    # test pliku 4,5 GB
 scripts/dev-demo.sh        # uruchamia program na próbnym obrazie dysku, bez hasła
+scripts/make-icns.sh       # rysuje ikonę od nowa (scripts/make-icon.swift) → Resources/AppIcon.icns
 ```
 
 ## Instalacja i pierwsze uruchomienie
@@ -51,6 +54,13 @@ Odinstalowanie pomocnika: ikona w górnym pasku → „Odinstaluj pomocnika…�
 - Daty modyfikacji plików są zachowywane przy kopiowaniu w obie strony.
 - Usuwanie jest trwałe (bez kosza). Bez naprawy uszkodzonych woluminów, kompresji, szyfrowania i ACL.
 - Program jest podpisany ad-hoc i przeznaczony do użytku na tym Macu.
+
+## Stan projektu
+
+Program przechodzi testy automatyczne na obrazach dysków (zapis weryfikowany niezależnie przez
+sterownik NTFS macOS), ale **nie był jeszcze sprawdzony na prawdziwym pendrive ani w Windowsie**.
+Zanim użyjesz go na nośniku z ważnymi danymi, zrób próbę na pustym pendrive i sprawdź go w Windowsie
+(`chkdsk X:`).
 
 ## Licencja
 

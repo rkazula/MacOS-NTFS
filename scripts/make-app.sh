@@ -14,6 +14,8 @@ cp "$BIN/NTFSManager" "$APP/Contents/MacOS/NTFSManager"
 cp "$BIN/ntfshelperd" "$APP/Contents/Resources/ntfshelperd"
 cp build/engine/sbin/mkntfs "$APP/Contents/Resources/mkntfs"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
+[ -f Resources/AppIcon.icns ] || scripts/make-icns.sh
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # The app compares this id with the installed helper's to detect an outdated helper.
 BUILD_ID="$(cat "$APP/Contents/Resources/ntfshelperd" "$APP/Contents/Resources/mkntfs" | shasum -a 256 | cut -c1-16)"
 sed "s/__BUILD_ID__/$BUILD_ID/" Resources/Info.plist > "$APP/Contents/Info.plist"
