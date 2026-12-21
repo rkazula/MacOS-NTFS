@@ -84,6 +84,12 @@ public final class Volume {
         try check(nm_rename(try open(), try resolve(from), try target(to)))
     }
 
+    /// True while the device behind this volume still answers (false after it was pulled out).
+    public func isReachable() -> Bool {
+        guard let handle else { return false }
+        return nm_probe(handle) == NM_OK
+    }
+
     /// Forces everything written so far onto the device.
     public func sync() throws {
         try check(nm_sync(try open()))

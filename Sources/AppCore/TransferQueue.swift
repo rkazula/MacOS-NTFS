@@ -73,6 +73,11 @@ public final class TransferQueue {
             errors.append(polishMessage(problem, name: name))
             return
         }
+        // Mac aliases and symbolic links mean nothing on Windows, and following them can loop.
+        if (try? FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink {
+            errors.append("„\(name)”: to skrót (dowiązanie symboliczne) — pominięto.")
+            return
+        }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
             errors.append("„\(name)”: " + polishMessage(.localFile))

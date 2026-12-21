@@ -112,6 +112,8 @@ public final class HelperClient: @unchecked Sendable {
     @discardableResult
     private func request(_ template: Request, passing fd: Int32? = nil,
                          progress: (@Sendable (UInt64) -> Void)? = nil) async throws -> Response {
+        // A task cancelled before anything was sent must not start work in the helper.
+        if Task.isCancelled { throw HelperError.code(.cancelled) }
         var req = template
         req.id = allocateId()
         let id = req.id

@@ -90,6 +90,20 @@ private func write(_ text: String, _ url: URL) throws {
         await #expect(throws: HelperError.code(.notAllowed)) { _ = try await rig.client.list("disk0s1", "/") }
     }
 
+    @Test func cancelledBeforeSendingDoesNothing() async throws {
+        let rig = try await Rig.make()
+        let url = try TestImage.tempDir().appendingPathComponent("x.bin")
+        try TestImage.randomData(1 << 20).write(to: url)
+        let task = Task { () async throws -> Void in
+            while !Task.isCancelled { await Task.yield() }
+            try await rig.client.upload("img1", local: url, to: "/x.bin", replace: false) { _ in }
+        }
+        task.cancel()
+        await #expect(throws: HelperError.code(.cancelled)) { try await task.value }
+        let left = try await rig.seenByMacOS()
+        #expect(left.isEmpty)
+    }
+
     @Test func reconnectsAfterHelperRestart() async throws {
         let image = try TestImage.make()
         let socket = shortSocketPath()
@@ -129,6 +143,21 @@ private func write(_ text: String, _ url: URL) throws {
         #expect(Set(seen.keys) == ["Wakacje", "Wakacje/a.txt", "Wakacje/Zdjęcia", "Wakacje/Zdjęcia/plaża.jpg", "osobny.bin"])
         #expect(seen["Wakacje/Zdjęcia/plaża.jpg"] == TestImage.sha256(Data("dwa".utf8)))
         #expect(try seen["osobny.bin"] == TestImage.sha256(of: single))
+    }
+
+    @Test(.timeLimit(.minutes(1))) @MainActor func symlinksAreSkipped() async throws {
+        let rig = try await Rig.make()
+        let src = try TestImage.tempDir().appendingPathComponent("Folder")
+        try write("treść", src.appendingPathComponent("a.txt"))
+        try FileManager.default.createSymbolicLink(at: src.appendingPathComponent("pętla"), withDestinationURL: src)
+        try FileManager.default.createSymbolicLink(at: src.appendingPathComponent("skrót.txt"),
+                                                   withDestinationURL: src.appendingPathComponent("a.txt"))
+        let queue = TransferQueue(client: rig.client)
+        await queue.upload([src], to: rig.device, folder: "/")
+        #expect(queue.errors.count == 2)
+        #expect(queue.errors.allSatisfy { $0.contains("skrót") })
+        let seen = try await rig.seenByMacOS()
+        #expect(Set(seen.keys) == ["Folder", "Folder/a.txt"])
     }
 
     @Test @MainActor func conflictChoices() async throws {

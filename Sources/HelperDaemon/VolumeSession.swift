@@ -26,6 +26,8 @@ final class VolumeSession: @unchecked Sendable {
             var failure: Error?
             do {
                 if self.volume != nil, self.openPath != path { self.closeNow() }
+                // The media may have been pulled out and plugged back in while idle.
+                if let v = self.volume, !v.isReachable() { self.closeNow() }
                 if self.volume == nil {
                     try self.disks.unmount(self.device)
                     self.volume = try Volume(device: path)

@@ -260,6 +260,59 @@ struct Fixture {
         try #expect(f.client.call(.list, device: "img1", path: "/").entries?.first?.modified == 1_400_000_000)
     }
 
+    /// Closing a busy session must not stall the connection: other replies (and cancels) keep flowing.
+    @Test func denialDoesNotBlockConnection() throws {
+        let f = try Fixture(sizeMB: 1024); defer { f.server.stop() }
+        let url = try TestImage.tempDir().appendingPathComponent("big.bin")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let h = try FileHandle(forWritingTo: url)
+        try h.truncate(atOffset: 700 << 20)
+        try h.close()
+        let fd = open(url.path, O_RDONLY)
+        defer { close(fd) }
+        var up = Request(id: 1, op: .upload, device: "img1", path: "/big.bin")
+        up.size = 700 << 20
+        try f.client.channel.send(up, passing: fd)
+        _ = try f.client.channel.receive(Response.self) // first progress: the upload is running
+        f.policy.set("img1", nil)
+        try f.client.channel.send(Request(id: 2, op: .list, device: "img1", path: "/"))
+        try f.client.channel.send(Request(id: 3, op: .hello))
+        var order: [Int] = []
+        while order.count < 3 {
+            let (r, _) = try f.client.channel.receive(Response.self)
+            if r.ok != nil { order.append(r.id) }
+        }
+        #expect(order.firstIndex(of: 3)! < order.firstIndex(of: 1)!)
+    }
+
+    /// Ejecting a disk must close the sessions of all its partitions, not only the one named.
+    @Test func ejectClosesSiblingPartitions() throws {
+        let f = try Fixture(idle: 600); defer { f.server.stop() }
+        let other = try TestImage.make()
+        f.policy.set("disk90s1", f.image.path)
+        f.policy.set("disk90s2", other.path)
+        try #expect(f.client.call(.list, device: "disk90s1", path: "/").ok == true)
+        try #expect(f.client.call(.eject, device: "disk90s2").ok == true)
+        try #expect(f.client.call(.list, device: "disk90s1", path: "/").ok == true)
+        // Reopened after the eject, so the volume was unmounted from macOS a second time.
+        #expect(f.disks.unmounted.filter { $0 == "disk90s1" }.count == 2)
+    }
+
+    /// A stick pulled out and plugged back in while its session was idle works on the first try.
+    @Test func replugWithinIdleWindowWorks() throws {
+        let image = try TestImage.make(sizeMB: 64)
+        let first = try TestImage.attachRaw(image)
+        let f = try Fixture(idle: 600, device: "/dev/\(first)"); defer { f.server.stop() }
+        try #expect(f.client.upload(Data("a".utf8), device: "img1", to: "/a.txt").ok == true)
+        TestImage.yank(first)
+        let second = try TestImage.attachRaw(image)
+        defer { TestImage.detach(second) }
+        f.policy.set("img1", "/dev/\(second)")
+        let r = try f.client.call(.list, device: "img1", path: "/")
+        #expect(r.ok == true, "first request after re-plug failed: \(String(describing: r.error)) (disk \(first) -> \(second))")
+        #expect(r.entries?.map(\.name) == ["a.txt"])
+    }
+
     @Test func disconnectStopsRunningUpload() throws {
         let f = try Fixture(sizeMB: 512); defer { f.server.stop() }
         let url = try TestImage.tempDir().appendingPathComponent("big.bin")

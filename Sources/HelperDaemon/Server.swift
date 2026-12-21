@@ -147,8 +147,7 @@ public final class Server: @unchecked Sendable {
                 }
             }
             // Nothing may hold the disk or its partitions open while it is repartitioned.
-            closeSessions(onDisk: device)
-            return DispatchQueue.global().async(execute: whenIdle)
+            return closeSessions(onDisk: device, then: whenIdle)
         }
 
         if req.op == .eject {
@@ -161,11 +160,7 @@ public final class Server: @unchecked Sendable {
                     reply(Response(id: req.id, ok: false, error: Self.code(for: error, devicePath: devicePath)))
                 }
             }
-            lock.lock()
-            let session = sessions.removeValue(forKey: device)
-            lock.unlock()
-            if let session { session.whenClosed(finish) } else { DispatchQueue.global().async(execute: finish) }
-            return
+            return closeSessions(onDisk: device, then: finish)
         }
 
         // Everything below works inside the volume.
@@ -259,20 +254,28 @@ public final class Server: @unchecked Sendable {
         return s
     }
 
+    /// Forgets a device's session; it closes once its queued work is done. Never blocks.
     private func dropSession(_ device: String) {
         lock.lock()
         let s = sessions.removeValue(forKey: device)
         lock.unlock()
-        s?.close()
+        s?.whenClosed {}
     }
 
-    private func closeSessions(onDisk disk: String) {
+    /// Closes every session on the disk (all partitions), then runs `body`. Never blocks
+    /// the caller, so the connection keeps reading (for example a cancel).
+    private func closeSessions(onDisk disk: String, then body: @escaping () -> Void) {
         lock.lock()
         let whole = wholeDisk(of: disk)
         let keys = sessions.keys.filter { $0 == disk || wholeDisk(of: $0) == whole }
         let closing = keys.compactMap { sessions.removeValue(forKey: $0) }
         lock.unlock()
-        closing.forEach { $0.close() }
+        let group = DispatchGroup()
+        for session in closing {
+            group.enter()
+            session.whenClosed { group.leave() }
+        }
+        group.notify(queue: .global(), execute: body)
     }
 
     static func code(for error: Error, devicePath: String) -> ErrorCode {

@@ -436,6 +436,12 @@ static int do_set_mtime(nm_file *f, int64_t mtime_unix)
 	return NM_OK;
 }
 
+static int do_probe(nm_volume *v)
+{
+	char sector[512];
+	return ntfs_pread(v->vol->dev, 0, sizeof(sector), sector) == (s64)sizeof(sector) ? NM_OK : NM_EDEVICE;
+}
+
 static int do_sync(nm_volume *v)
 {
 	return ntfs_device_sync(v->vol->dev) ? map_errno(errno) : NM_OK;
@@ -462,3 +468,4 @@ int64_t nm_read(nm_file *f, void *b, size_t n, uint64_t o) { LOCKED(int64_t, do_
 int nm_close_file(nm_file *f) { LOCKED(int, do_close_file(f)); }
 void nm_set_mtime(nm_file *f, int64_t t) { pthread_mutex_lock(&big_lock); do_set_mtime(f, t); pthread_mutex_unlock(&big_lock); }
 int nm_sync(nm_volume *v) { LOCKED(int, do_sync(v)); }
+int nm_probe(nm_volume *v) { LOCKED(int, do_probe(v)); }

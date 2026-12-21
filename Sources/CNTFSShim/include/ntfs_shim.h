@@ -38,5 +38,6 @@ int64_t nm_read(nm_file *f, void *buf, size_t len, uint64_t off);        /* <0: 
 void nm_set_mtime(nm_file *f, int64_t mtime_unix); /* used at close instead of "now" */
 int nm_close_file(nm_file *f); /* stamps the modification time */
 int nm_sync(nm_volume *v); /* forces everything written so far onto the device */
+int nm_probe(nm_volume *v); /* reads the device directly: fails once the media is gone */
 
 #endif
