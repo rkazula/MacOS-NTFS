@@ -58,9 +58,8 @@ Odinstalowanie pomocnika: ikona w górnym pasku → „Odinstaluj pomocnika…�
 ## Stan projektu
 
 Program przechodzi testy automatyczne na obrazach dysków (zapis weryfikowany niezależnie przez
-sterownik NTFS macOS), ale **nie był jeszcze sprawdzony na prawdziwym pendrive ani w Windowsie**.
-Zanim użyjesz go na nośniku z ważnymi danymi, zrób próbę na pustym pendrive i sprawdź go w Windowsie
-(`chkdsk X:`).
+sterownik NTFS macOS) i został sprawdzony przez autora na prawdziwym pendrive. Mimo to, zanim użyjesz
+go na nośniku z ważnymi danymi, zrób kopię zapasową — to młody projekt.
 
 ## Licencja
 
