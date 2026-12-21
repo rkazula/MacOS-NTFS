@@ -28,7 +28,16 @@ let package = Package(
         .executableTarget(name: "ntfsm-devhelper", dependencies: ["HelperDaemon"]),
         .executableTarget(name: "NTFSManager", dependencies: ["AppCore", "HelperProtocol"]),
         .testTarget(name: "AppCoreTests", dependencies: ["AppCore", "HelperDaemon", "TestSupport"]),
-        .target(name: "TestSupport", dependencies: ["HelperProtocol"], path: "Tests/Support"),
+        .target(name: "TestSupport", dependencies: ["HelperProtocol", "CTestSupport"], path: "Tests/Support"),
+        .target(
+            name: "CTestSupport",
+            dependencies: ["CNTFSShim"],
+            path: "Tests/CSupport",
+            cSettings: [
+                .define("HAVE_CONFIG_H"),
+                .unsafeFlags(["-I\(engine)/include/ntfs-3g"]),
+            ]
+        ),
         .testTarget(name: "HelperDaemonTests", dependencies: ["HelperDaemon", "TestSupport"]),
         .testTarget(name: "HelperProtocolTests", dependencies: ["HelperProtocol", "TestSupport"]),
         .testTarget(name: "NTFSCoreTests", dependencies: ["CNTFSShim", "NTFSCore", "TestSupport"]),

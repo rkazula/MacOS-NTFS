@@ -24,7 +24,12 @@ struct FileListView: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text(error).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("OK") { browser.clearError() }
+                    if browser.needsRepair {
+                        Button("Napraw i otwórz") { Task { await browser.repair() } }
+                            .disabled(browser.isLoading)
+                    } else {
+                        Button("OK") { browser.clearError() }
+                    }
                 }
                 .padding(8)
                 .background(.orange.opacity(0.12))

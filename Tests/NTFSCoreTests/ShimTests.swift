@@ -186,4 +186,29 @@ private func list(_ v: OpaquePointer, _ path: String) -> (Int32, [Listed]) {
         #expect(nm_sync(v) == NM_OK)
         #expect(nm_close(v) == NM_OK)
     }
+
+    /// A journal Windows left open must not be thrown away silently: plain opening is refused,
+    /// reading still works, and only an explicit recovery opens it for writing.
+    @Test func uncleanJournalNeedsExplicitRecovery() throws {
+        let image = try TestImage.make()
+        try TestImage.makeJournalUnclean(image)
+        var v: OpaquePointer?
+        #expect(nm_open(image.path, 0, &v) == NM_EUNCLEAN)
+        #expect(nm_open(image.path, NM_OPEN_READONLY, &v) == NM_OK)
+        #expect(nm_close(v) == NM_OK)
+        #expect(nm_open(image.path, NM_OPEN_RECOVER, &v) == NM_OK)
+        #expect(nm_close(v) == NM_OK)
+        #expect(nm_open(image.path, 0, &v) == NM_OK)
+        #expect(nm_close(v) == NM_OK)
+    }
+
+    @Test func failedCreateLeavesNoEmptyFile() throws {
+        let v = try open(try TestImage.make())
+        var f: OpaquePointer?
+        nm_test_fail_next_attr_open = 1
+        #expect(nm_create(v, "/x.txt", &f) == NM_EIO)
+        #expect(f == nil)
+        #expect(list(v, "/").1.isEmpty)
+        #expect(nm_close(v) == NM_OK)
+    }
 }

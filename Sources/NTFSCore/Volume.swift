@@ -27,9 +27,12 @@ public final class Volume {
     private var handle: OpaquePointer?
     static let bufferSize = 1 << 20
 
-    public init(device: String, readOnly: Bool = false) throws {
+    /// `recover` discards a journal Windows left open (its unfinished changes are lost);
+    /// without it such a volume throws `.unclean`.
+    public init(device: String, readOnly: Bool = false, recover: Bool = false) throws {
         var v: OpaquePointer?
-        let rc = nm_open(device, readOnly ? 1 : 0, &v)
+        let flags = readOnly ? NM_OPEN_READONLY : recover ? NM_OPEN_RECOVER : 0
+        let rc = nm_open(device, Int32(flags), &v)
         guard rc == NM_OK, let v else { throw VolumeError(code: rc) }
         handle = v
     }

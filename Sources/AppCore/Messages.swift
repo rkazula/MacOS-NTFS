@@ -24,6 +24,10 @@ public func polishMessage(_ error: HelperError) -> String {
         case .cancelled: return "Anulowano."
         case .io: return "Błąd odczytu lub zapisu na nośniku."
         case .badRequest: return "Nieprawidłowe polecenie."
+        case .unclean:
+            return "Windows nie zamknął poprawnie tego nośnika (wyjęto go bez „Bezpiecznego usuwania sprzętu”). "
+                + "Najbezpieczniej podłącz go do Windowsa i wysuń poprawnie. Możesz też naprawić go tutaj — "
+                + "zmiany, których Windows nie zdążył dokończyć, zostaną wtedy odrzucone."
         }
     }
 }

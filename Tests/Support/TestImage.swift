@@ -1,4 +1,5 @@
 import CryptoKit
+import CTestSupport
 import Foundation
 
 public struct ToolError: Error, CustomStringConvertible {
@@ -56,6 +57,13 @@ public enum TestImage {
     }
 
     /// Attaches an image as a raw device without mounting; returns e.g. "disk7".
+    /// Leaves the volume's journal as Windows does when a stick is pulled out unsafely.
+    public static func makeJournalUnclean(_ image: URL) throws {
+        guard nmt_make_journal_unclean(image.path) == 0 else {
+            throw NSError(domain: "TestImage", code: 1, userInfo: [NSLocalizedDescriptionKey: "could not dirty the journal"])
+        }
+    }
+
     public static func attachRaw(_ image: URL) throws -> String {
         attachLock.lock(); defer { attachLock.unlock() }
         let out = try run("/usr/bin/hdiutil", ["attach", "-nomount", "-imagekey",

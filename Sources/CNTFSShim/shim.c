@@ -83,7 +83,7 @@ static int is_dir(ntfs_inode *ni)
 	return (ni->mrec->flags & MFT_RECORD_IS_DIRECTORY) != 0;
 }
 
-static int do_open(const char *device, int readonly, nm_volume **out)
+static int do_open(const char *device, int open_flags, nm_volume **out)
 {
 	*out = NULL;
 	ntfs_log_set_handler(ntfs_log_handler_null);
@@ -93,13 +93,17 @@ static int do_open(const char *device, int readonly, nm_volume **out)
 	struct stat st;
 	if (stat(device, &st) != 0)
 		return NM_EDEVICE;
-	ntfs_mount_flags flags = readonly ? NTFS_MNT_RDONLY : NTFS_MNT_RECOVER;
+	/* A journal Windows left open is discarded only when asked: the user must know
+	 * that changes Windows had not finished writing are lost. */
+	ntfs_mount_flags flags = (open_flags & NM_OPEN_READONLY) ? NTFS_MNT_RDONLY
+		: (open_flags & NM_OPEN_RECOVER) ? NTFS_MNT_RECOVER : 0;
 	errno = 0;
 	ntfs_volume *vol = ntfs_mount(device, flags);
 	if (!vol) {
 		int e = errno;
 		switch (ntfs_volume_error(e)) {
 		case NTFS_VOLUME_HIBERNATED: return NM_EHIBERNATED;
+		case NTFS_VOLUME_UNCLEAN_UNMOUNT: return NM_EUNCLEAN;
 		case NTFS_VOLUME_LOCKED: return NM_EBUSY;
 		case NTFS_VOLUME_NOT_NTFS: return NM_EINVAL;
 		default: break;
@@ -338,6 +342,8 @@ static int do_rename(nm_volume *v, const char *from, const char *to)
 	return rc;
 }
 
+int nm_test_fail_next_attr_open = 0;
+
 static int do_create(nm_volume *v, const char *path, nm_file **out)
 {
 	*out = NULL;
@@ -345,13 +351,22 @@ static int do_create(nm_volume *v, const char *path, nm_file **out)
 	int rc = create_node(v, path, S_IFREG, &ni);
 	if (rc != NM_OK)
 		return rc;
-	ntfs_attr *na = ntfs_attr_open(ni, AT_DATA, AT_UNNAMED, 0);
+	ntfs_attr *na;
+	if (nm_test_fail_next_attr_open) {
+		nm_test_fail_next_attr_open = 0;
+		errno = EIO;
+		na = NULL;
+	} else {
+		na = ntfs_attr_open(ni, AT_DATA, AT_UNNAMED, 0);
+	}
 	nm_file *f = na ? calloc(1, sizeof(*f)) : NULL;
 	if (!f) {
 		rc = map_errno(errno);
 		if (na)
 			ntfs_attr_close(na);
 		ntfs_inode_close(ni);
+		/* The file exists but cannot be written: take it away again. */
+		do_remove(v, path);
 		return rc;
 	}
 	f->ni = ni;
@@ -453,7 +468,7 @@ static pthread_mutex_t big_lock = PTHREAD_MUTEX_INITIALIZER;
 #define LOCKED(type, call) \
 	do { pthread_mutex_lock(&big_lock); type r = (call); pthread_mutex_unlock(&big_lock); return r; } while (0)
 
-int nm_open(const char *d, int ro, nm_volume **out) { LOCKED(int, do_open(d, ro, out)); }
+int nm_open(const char *d, int fl, nm_volume **out) { LOCKED(int, do_open(d, fl, out)); }
 int nm_close(nm_volume *v) { LOCKED(int, do_close(v)); }
 int nm_info(nm_volume *v, nm_volinfo *out) { LOCKED(int, do_info(v, out)); }
 int nm_list(nm_volume *v, const char *p, nm_list_cb cb, void *ctx) { LOCKED(int, do_list(v, p, cb, ctx)); }

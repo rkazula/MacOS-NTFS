@@ -392,6 +392,21 @@ private func write(_ text: String, _ url: URL) throws {
     }
 }
 
+@Suite struct RepairTests {
+    @Test @MainActor func uncleanStickOffersRepair() async throws {
+        let rig = try await Rig.make()
+        try TestImage.makeJournalUnclean(rig.image)
+        let model = BrowserModel(device: rig.device, client: rig.client)
+        await model.reload()
+        #expect(model.needsRepair)
+        #expect(model.error?.contains("Windows") == true)
+        await model.repair()
+        #expect(!model.needsRepair)
+        #expect(model.error == nil)
+        #expect(model.info != nil)
+    }
+}
+
 @Suite struct DateTests {
     @Test @MainActor func modificationDatesSurviveBothWays() async throws {
         let rig = try await Rig.make(); defer { rig.server.stop() }

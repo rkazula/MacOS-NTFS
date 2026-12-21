@@ -11,11 +11,14 @@ final class VolumeSession: @unchecked Sendable {
     private var volume: Volume?
     private var openPath: String?
     private var idleTimer: DispatchWorkItem?
+    private let mountGuard: MountGuard?
+    private var hold: MountGuard.Token?
 
-    init(device: String, disks: DiskTool, idleClose: TimeInterval) {
+    init(device: String, disks: DiskTool, idleClose: TimeInterval, mountGuard: MountGuard?) {
         self.device = device
         self.disks = disks
         self.idleClose = idleClose
+        self.mountGuard = mountGuard
         queue = DispatchQueue(label: "ntfsmanager.session.\(device)")
     }
 
@@ -29,9 +32,7 @@ final class VolumeSession: @unchecked Sendable {
                 // The media may have been pulled out and plugged back in while idle.
                 if let v = self.volume, !v.isReachable() { self.closeNow() }
                 if self.volume == nil {
-                    try self.disks.unmount(self.device)
-                    self.volume = try Volume(device: path)
-                    self.openPath = path
+                    try self.openVolume(path: path, recover: false)
                 }
                 try body(self.volume!)
             } catch {
@@ -42,6 +43,41 @@ final class VolumeSession: @unchecked Sendable {
             self.scheduleIdleClose()
             completion(failure)
         }
+    }
+
+    /// Opens the volume discarding a journal Windows left open, then closes it again.
+    func repair(path: String, completion: @escaping (Error?) -> Void) {
+        queue.async {
+            self.idleTimer?.cancel()
+            self.closeNow()
+            do {
+                try self.openVolume(path: path, recover: true)
+                self.closeNow()
+                completion(nil)
+            } catch {
+                completion(error)
+            }
+        }
+    }
+
+    /// Takes the partition away from macOS (refusing any remount) and opens it.
+    private func openVolume(path: String, recover: Bool) throws {
+        if let mountGuard, let bsd = MountGuard.bsdName(of: path) {
+            hold = mountGuard.hold(bsd)
+        }
+        do {
+            try disks.unmount(device)
+            volume = try Volume(device: path, recover: recover)
+            openPath = path
+        } catch {
+            releaseHold()
+            throw error
+        }
+    }
+
+    private func releaseHold() {
+        if let hold { mountGuard?.release(hold) }
+        hold = nil
     }
 
     /// Closes the volume and waits until it is flushed.
@@ -58,6 +94,7 @@ final class VolumeSession: @unchecked Sendable {
         try? volume?.close()
         volume = nil
         openPath = nil
+        releaseHold()
     }
 
     private func scheduleIdleClose() {

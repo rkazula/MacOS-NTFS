@@ -12,6 +12,7 @@ public final class BrowserModel {
     /// A message for the user, in Polish; nil when the last action succeeded.
     public private(set) var error: String?
     public private(set) var isLoading = false
+    public private(set) var needsRepair = false
     @ObservationIgnored private let client: HelperClient
 
     public init(device: Device, client: HelperClient) {
@@ -62,6 +63,12 @@ public final class BrowserModel {
         await reloadKeepingError()
     }
 
+    /// Repairs a volume Windows left open (after the user agreed) and shows its contents.
+    public func repair() async {
+        await run { try await self.client.repair(self.device.id) }
+        if error == nil { await reload() }
+    }
+
     public func clearError() { error = nil }
 
     private func run(_ body: @escaping () async throws -> Void) async {
@@ -70,8 +77,10 @@ public final class BrowserModel {
         do {
             try await body()
             error = nil
+            needsRepair = false
         } catch {
             self.error = polishMessage(for: error)
+            if case HelperError.code(.unclean) = error { needsRepair = true }
         }
     }
 

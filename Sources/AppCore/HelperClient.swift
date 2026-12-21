@@ -103,6 +103,11 @@ public final class HelperClient: @unchecked Sendable {
         return device
     }
 
+    /// Opens a volume Windows did not close properly, discarding its unfinished changes.
+    public func repair(_ device: String) async throws {
+        try await request(Request(id: 0, op: .repair, device: device))
+    }
+
     public func eject(_ device: String) async throws {
         try await request(Request(id: 0, op: .eject, device: device))
     }

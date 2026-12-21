@@ -47,6 +47,10 @@ Odinstalowanie pomocnika: ikona w górnym pasku → „Odinstaluj pomocnika…�
 - Pliki obsługuje się w oknie programu; nośnik nie jest zapisywalny w Finderze.
 - Nośnik zostawiony przez Windows w hibernacji lub z „szybkim uruchamianiem” jest tylko do odczytu
   po stronie Windows — program odmówi zapisu i powie, co zrobić.
+- Nośnik wyjęty z Windowsa bez „Bezpiecznego usuwania” ma niezamknięty dziennik. Program nie zmienia
+  go po cichu: pokazuje komunikat i przycisk „Napraw i otwórz” (niedokończone przez Windows zmiany
+  zostaną odrzucone). Bezpieczniej jest podłączyć nośnik do Windowsa i wysunąć go poprawnie.
+- Gdy program pracuje na nośniku, macOS nie może go w tym czasie podpiąć (np. z Narzędzia dyskowego).
 - Nazwy, których nie przyjmuje Windows (`\ / : * ? " < > |`, kropka lub spacja na końcu, CON, NUL,
   COM1… itd.), są odrzucane. Pliki `.DS_Store` i `._*` nie są wgrywane.
 - Zmiana samej wielkości liter w nazwie (`a.txt` → `A.txt`) nie jest obsługiwana.

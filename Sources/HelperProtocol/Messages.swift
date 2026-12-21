@@ -4,7 +4,7 @@ import Foundation
 public let helperSocketPath = "/var/run/ntfsmanager.sock"
 
 public enum Op: String, Codable, Sendable {
-    case hello, info, list, mkdir, rename, remove, upload, download, cancel, format, eject
+    case hello, info, list, mkdir, rename, remove, upload, download, cancel, format, eject, repair
 }
 
 /// One request from the app. `upload` and `download` must carry a file descriptor:
@@ -34,7 +34,7 @@ public struct Request: Codable, Equatable, Sendable {
 
 public enum ErrorCode: String, Codable, Sendable {
     case notAllowed, hibernated, busy, notFound, exists, invalidName, noSpace, notEmpty,
-         deviceGone, cancelled, io, badRequest
+         deviceGone, cancelled, io, badRequest, unclean
 }
 
 public struct VolumeInfoDTO: Codable, Equatable, Sendable {

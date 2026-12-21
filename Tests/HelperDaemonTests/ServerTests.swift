@@ -313,6 +313,29 @@ struct Fixture {
         #expect(r.entries?.map(\.name) == ["a.txt"])
     }
 
+    @Test func uncleanVolumeIsRepairedOnlyOnRequest() throws {
+        let f = try Fixture(); defer { f.server.stop() }
+        try TestImage.makeJournalUnclean(f.image)
+        try #expect(f.client.call(.list, device: "img1", path: "/").error == .unclean)
+        try #expect(f.client.call(.repair, device: "img1").ok == true)
+        try #expect(f.client.upload(Data("ok".utf8), device: "img1", to: "/po.txt").ok == true)
+        try #expect(f.client.call(.list, device: "img1", path: "/").entries?.map(\.name) == ["po.txt"])
+    }
+
+    /// While the helper has a volume open, macOS must not mount it behind its back.
+    @Test func macOSCannotMountWhileOpen() throws {
+        let image = try TestImage.make(sizeMB: 64)
+        let disk = try TestImage.attachRaw(image)
+        defer { TestImage.detach(disk) }
+        let f = try Fixture(idle: 600, device: "/dev/\(disk)")
+        try #expect(f.client.call(.list, device: "img1", path: "/").ok == true)
+        #expect(throws: (any Error).self) { try TestImage.run("/usr/sbin/diskutil", ["mount", disk]) }
+        f.server.stop()
+        // Released once the helper lets go.
+        _ = try TestImage.run("/usr/sbin/diskutil", ["mount", "readOnly", disk])
+        _ = try? TestImage.run("/usr/sbin/diskutil", ["unmount", disk])
+    }
+
     @Test func disconnectStopsRunningUpload() throws {
         let f = try Fixture(sizeMB: 512); defer { f.server.stop() }
         let url = try TestImage.tempDir().appendingPathComponent("big.bin")

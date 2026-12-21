@@ -20,8 +20,12 @@ public final class Server: @unchecked Sendable {
     /// Called after the socket is bound, before accepting (used to set its owner and mode).
     public var onBound: ((String) -> Void)?
 
+    private let mountGuard: MountGuard?
+
     public init(socketPath: String, allowedUID: uid_t, policy: DevicePolicy, disks: DiskTool,
-                idleClose: TimeInterval = 2, buildId: String, mkntfsPath: String) {
+                idleClose: TimeInterval = 2, buildId: String, mkntfsPath: String,
+                mountGuard: MountGuard? = MountGuard()) {
+        self.mountGuard = mountGuard
         self.socketPath = socketPath
         self.allowedUID = allowedUID
         self.policy = policy
@@ -163,6 +167,16 @@ public final class Server: @unchecked Sendable {
             return closeSessions(onDisk: device, then: finish)
         }
 
+        if req.op == .repair {
+            return session(for: device).repair(path: devicePath) { error in
+                if let error {
+                    reply(Response(id: req.id, ok: false, error: Self.code(for: error, devicePath: devicePath)))
+                } else {
+                    reply(Response(id: req.id, ok: true))
+                }
+            }
+        }
+
         // Everything below works inside the volume.
         let needsPath: Set<Op> = [.list, .mkdir, .rename, .remove, .upload, .download]
         var path = ""
@@ -249,7 +263,7 @@ public final class Server: @unchecked Sendable {
     private func session(for device: String) -> VolumeSession {
         lock.lock(); defer { lock.unlock() }
         if let s = sessions[device] { return s }
-        let s = VolumeSession(device: device, disks: disks, idleClose: idleClose)
+        let s = VolumeSession(device: device, disks: disks, idleClose: idleClose, mountGuard: mountGuard)
         sessions[device] = s
         return s
     }
@@ -286,6 +300,7 @@ public final class Server: @unchecked Sendable {
         case .noSpace: return .noSpace
         case .notEmpty: return .notEmpty
         case .hibernated: return .hibernated
+        case .unclean: return .unclean
         case .busy: return .busy
         case .deviceGone: return .deviceGone
         case .invalid: return .badRequest

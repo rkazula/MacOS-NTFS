@@ -16,6 +16,14 @@
 #define NM_EDEVICE 7
 #define NM_EINVAL 8
 #define NM_EIO 9
+#define NM_EUNCLEAN 10 /* Windows left the journal open; see NM_OPEN_RECOVER */
+
+/* nm_open flags */
+#define NM_OPEN_READONLY 1
+#define NM_OPEN_RECOVER 2 /* discard a journal Windows left open (its unfinished changes are lost) */
+
+/* Test hook: when non-zero, the next data-attribute open in nm_create fails. */
+extern int nm_test_fail_next_attr_open;
 
 typedef struct nm_volume nm_volume;
 typedef struct nm_file nm_file;
@@ -23,7 +31,7 @@ typedef struct { char label[256]; uint64_t total_bytes, free_bytes; int readonly
 typedef struct { const char *name; int is_dir; uint64_t size; int64_t mtime_unix; } nm_entry;
 typedef int (*nm_list_cb)(const nm_entry *e, void *ctx); /* non-zero stops the listing */
 
-int nm_open(const char *device, int readonly, nm_volume **out);
+int nm_open(const char *device, int flags, nm_volume **out); /* flags: NM_OPEN_* */
 int nm_close(nm_volume *v); /* flushes everything to the device */
 int nm_info(nm_volume *v, nm_volinfo *out);
 int nm_list(nm_volume *v, const char *path, nm_list_cb cb, void *ctx);
