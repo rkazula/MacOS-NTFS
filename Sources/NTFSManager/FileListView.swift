@@ -18,65 +18,55 @@ struct FileListView: View {
     private var selected: [EntryDTO] { browser.entries.filter { selection.contains($0.id) } }
 
     var body: some View {
-        VStack(spacing: 0) {
+        Table(browser.entries, selection: $selection) {
+            TableColumn("Nazwa") { entry in
+                Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc")
+                    .itemProvider { provider(for: entry) }
+            }
+            TableColumn("Rozmiar") { entry in
+                Text(entry.isDirectory ? "—" : formatBytes(entry.size)).foregroundStyle(.secondary)
+            }
+            .width(90)
+            TableColumn("Zmieniono") { entry in
+                Text(Date(timeIntervalSince1970: entry.modified), format: .dateTime.day().month().year().hour().minute())
+                    .foregroundStyle(.secondary)
+            }
+            .width(150)
+        }
+        .contextMenu(forSelectionType: String.self) { ids in
+            let items = browser.entries.filter { ids.contains($0.id) }
+            if !items.isEmpty {
+                Button("Zapisz na Macu…") { saveToMac(items) }
+                if items.count == 1 { Button("Zmień nazwę…") { beginRename(items[0]) } }
+                Divider()
+                Button("Usuń…", role: .destructive) { pendingDelete = items }
+            }
+        } primaryAction: { ids in
+            if let entry = browser.entries.first(where: { ids.contains($0.id) }), entry.isDirectory {
+                selection = []
+                Task { await browser.open(entry) }
+            }
+        }
+        .onDeleteCommand { if !selected.isEmpty { pendingDelete = selected } }
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            Task { await state.upload(files) }
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        // Shown over the table, not above it: on current macOS the table's scroll view draws
+        // over views stacked above it or inset into it, which hid the error and the
+        // "Napraw i otwórz" button.
+        .overlay {
             if let error = browser.error {
-                HStack {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text(error).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    if browser.needsRepair {
-                        Button("Napraw i otwórz") { Task { await browser.repair() } }
-                            .disabled(browser.isLoading)
-                    } else {
-                        Button("OK") { browser.clearError() }
-                    }
-                }
-                .padding(8)
-                .background(.orange.opacity(0.12))
-            }
-            Table(browser.entries, selection: $selection) {
-                TableColumn("Nazwa") { entry in
-                    Label(entry.name, systemImage: entry.isDirectory ? "folder.fill" : "doc")
-                        .itemProvider { provider(for: entry) }
-                }
-                TableColumn("Rozmiar") { entry in
-                    Text(entry.isDirectory ? "—" : formatBytes(entry.size)).foregroundStyle(.secondary)
-                }
-                .width(90)
-                TableColumn("Zmieniono") { entry in
-                    Text(Date(timeIntervalSince1970: entry.modified), format: .dateTime.day().month().year().hour().minute())
-                        .foregroundStyle(.secondary)
-                }
-                .width(150)
-            }
-            .contextMenu(forSelectionType: String.self) { ids in
-                let items = browser.entries.filter { ids.contains($0.id) }
-                if !items.isEmpty {
-                    Button("Zapisz na Macu…") { saveToMac(items) }
-                    if items.count == 1 { Button("Zmień nazwę…") { beginRename(items[0]) } }
-                    Divider()
-                    Button("Usuń…", role: .destructive) { pendingDelete = items }
-                }
-            } primaryAction: { ids in
-                if let entry = browser.entries.first(where: { ids.contains($0.id) }), entry.isDirectory {
-                    selection = []
-                    Task { await browser.open(entry) }
-                }
-            }
-            .onDeleteCommand { if !selected.isEmpty { pendingDelete = selected } }
-            .dropDestination(for: URL.self) { urls, _ in
-                let files = urls.filter(\.isFileURL)
-                guard !files.isEmpty else { return false }
-                Task { await state.upload(files) }
-                return true
-            } isTargeted: { dropTargeted = $0 }
-            .overlay {
-                if dropTargeted {
-                    RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor, lineWidth: 3).padding(4)
-                } else if browser.entries.isEmpty && !browser.isLoading {
-                    Text("Folder jest pusty.\nPrzeciągnij tu pliki, aby je wgrać.")
-                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                }
+                ErrorCard(message: error, needsRepair: browser.needsRepair, busy: browser.isLoading,
+                          repair: { Task { await browser.repair() } },
+                          dismiss: { browser.clearError() })
+            } else if dropTargeted {
+                RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor, lineWidth: 3).padding(4)
+            } else if browser.entries.isEmpty && !browser.isLoading {
+                Text("Folder jest pusty.\nPrzeciągnij tu pliki, aby je wgrać.")
+                    .multilineTextAlignment(.center).foregroundStyle(.secondary)
             }
         }
         .navigationTitle(browser.path == "/" ? browser.device.name : browser.device.name + browser.path.replacingOccurrences(of: "/", with: " / "))
@@ -169,5 +159,31 @@ struct FileListView: View {
             return progress
         }
         return provider
+    }
+}
+
+
+/// A failed action, and what the user can do about it.
+private struct ErrorCard: View {
+    let message: String
+    let needsRepair: Bool
+    let busy: Bool
+    let repair: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(.orange)
+            Text(message).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if needsRepair {
+                Button("Napraw i otwórz", action: repair).buttonStyle(.borderedProminent).disabled(busy)
+            } else {
+                Button("OK", action: dismiss)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: 440)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding()
     }
 }

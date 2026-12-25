@@ -6,29 +6,34 @@ struct MainWindow: View {
 
     var body: some View {
         @Bindable var state = state
-        VStack(spacing: 0) {
-            NavigationSplitView {
-                List(selection: Binding(get: { state.selectedID },
-                                        set: { id in Task { await state.select(id) } })) {
-                    Section("Urządzenia") {
-                        ForEach(state.monitor.devices) { device in
-                            DeviceRow(device: device).tag(device.id)
-                        }
+        // The status bar is a safe-area inset, not a VStack sibling: inside a VStack the split
+        // view overflows the window and its top (sidebar rows, error banner) hides under the toolbar.
+        NavigationSplitView {
+            List(selection: Binding(get: { state.selectedID },
+                                    set: { id in Task { await state.select(id) } })) {
+                Section("Urządzenia") {
+                    ForEach(state.monitor.devices) { device in
+                        DeviceRow(device: device).tag(device.id)
                     }
                 }
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230)
-                .overlay {
-                    if state.monitor.devices.isEmpty {
-                        Text("Podłącz pendrive\nlub dysk zewnętrzny")
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } detail: {
-                detail
             }
-            Divider()
-            StatusBar()
+            .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+            .overlay {
+                if state.monitor.devices.isEmpty {
+                    Text("Podłącz pendrive\nlub dysk zewnętrzny")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } detail: {
+            detail
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                StatusBar()
+            }
+            .background(.bar)
         }
         .task(id: state.monitor.devices) { await state.devicesChanged() }
         .sheet(item: $state.formatTarget) { device in
